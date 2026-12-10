@@ -1,0 +1,10 @@
+{
+  "name": "Onda",
+  "short_name": "Onda",
+  "lang": "it",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#16132b",
+  "theme_color": "#16132b",
+  "icons": [{ "src": "icona.png", "sizes": "512x512", "type": "image/png" }]
+}

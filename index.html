@@ -1,0 +1,530 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Onda</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Onda">
+<meta name="theme-color" content="#16132b">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icona.png">
+<style>
+:root{--bg:#16132b;--card:#221e3f;--line:#322d57;--text:#f4f1ff;--muted:#a49ecb;--accent:#ff7a59}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+body{background:var(--bg);color:var(--text);font:16px/1.35 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  padding:env(safe-area-inset-top) 0 calc(150px + env(safe-area-inset-bottom))}
+button,input{font:inherit;color:inherit;background:none;border:0}
+button{cursor:pointer}
+[hidden]{display:none!important}
+main{max-width:640px;margin:0 auto;padding:0 16px}
+h1{font-size:30px;padding:20px 0 12px;letter-spacing:-.02em}
+h2{font-size:19px;padding:22px 0 8px}
+.chips{display:flex;gap:8px;overflow-x:auto;padding-bottom:10px;scrollbar-width:none}
+.chip{flex:none;background:var(--card);border-radius:99px;padding:8px 14px;font-size:14px}
+.chip.on{background:var(--accent);color:#1b0f0b;font-weight:600}
+.search{width:100%;background:var(--card);border-radius:12px;padding:12px 14px;margin-bottom:8px}
+.row{display:flex;align-items:center;gap:4px;border-radius:10px}
+.row .main{flex:1;min-width:0;display:flex;align-items:center;gap:12px;text-align:left;padding:7px 0}
+.cover{width:50px;height:50px;border-radius:8px;object-fit:cover;background:var(--line);flex:none}
+.txt{min-width:0}
+.txt b,.txt span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.txt b{font-weight:600}
+.txt span{color:var(--muted);font-size:14px}
+.row.playing b{color:var(--accent)}
+.icon{width:44px;height:44px;display:inline-grid;place-items:center;flex:none}
+.icon svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.icon.on{color:var(--accent)}
+.icon.on.heart svg{fill:currentColor}
+.msg{color:var(--muted);padding:24px 0;text-align:center}
+.btn{background:var(--accent);color:#1b0f0b;font-weight:600;border-radius:99px;padding:10px 18px}
+.btn.alt{background:var(--card);color:var(--text)}
+.actions{display:flex;flex-wrap:wrap;gap:8px;padding:4px 0 10px}
+.item{display:flex;justify-content:space-between;width:100%;background:var(--card);border-radius:12px;padding:15px 16px;margin-bottom:8px;text-align:left}
+.item small{color:var(--muted);font-size:14px}
+footer{position:fixed;left:0;right:0;bottom:0;background:#1c1835f2;border-top:1px solid var(--line);
+  padding-bottom:env(safe-area-inset-bottom);z-index:5}
+#mini{display:flex;align-items:center;gap:6px;max-width:640px;margin:0 auto;padding:8px 8px 8px 16px;position:relative}
+#mini .main{flex:1;min-width:0;display:flex;align-items:center;gap:12px;text-align:left}
+#miniBar{position:absolute;left:0;top:-1px;height:2px;background:var(--accent);width:0}
+nav{display:flex;max-width:640px;margin:0 auto}
+nav button{flex:1;padding:14px 0;color:var(--muted);font-size:14px;font-weight:600}
+nav button.on{color:var(--accent)}
+.sheet{position:fixed;inset:0;background:var(--bg);z-index:10;overflow-y:auto;
+  padding:calc(8px + env(safe-area-inset-top)) 20px calc(24px + env(safe-area-inset-bottom))}
+.sheet>div{max-width:480px;margin:0 auto}
+.top{display:flex;justify-content:space-between;align-items:center}
+#bigCover{display:block;width:min(100%,44vh);aspect-ratio:1;border-radius:18px;object-fit:cover;background:var(--card);margin:8px auto 20px}
+.title{display:flex;align-items:center;gap:8px}
+.title .txt{flex:1}
+.title b{font-size:22px}
+input[type=range]{width:100%;accent-color:var(--accent);height:32px}
+.times{display:flex;justify-content:space-between;color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums}
+.controls{display:flex;justify-content:space-between;align-items:center;padding:12px 0}
+#play{width:72px;height:72px;border-radius:50%;background:var(--accent);color:#1b0f0b}
+#play svg{width:32px;height:32px}
+.controls .icon{width:56px;height:56px}
+#credit{display:block;color:var(--muted);text-align:center;font-size:13px;padding-top:14px}
+#menu{position:fixed;inset:0;background:#0009;z-index:20;display:flex;align-items:flex-end}
+#menu>div{width:100%;max-width:640px;margin:0 auto;max-height:75vh;overflow-y:auto;background:var(--card);
+  border-radius:18px 18px 0 0;padding:12px 16px calc(16px + env(safe-area-inset-bottom))}
+#menu h2{padding:6px 0 10px}
+#menu button{display:block;width:100%;text-align:left;padding:14px 0;border-top:1px solid var(--line)}
+#toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(145px + env(safe-area-inset-bottom));
+  background:var(--text);color:var(--bg);border-radius:99px;padding:9px 16px;font-size:14px;z-index:30;width:max-content;max-width:90vw;text-align:center}
+</style>
+</head>
+<body>
+<main id="view"></main>
+
+<footer>
+  <div id="mini" hidden>
+    <div id="miniBar"></div>
+    <button class="main" id="openPlayer">
+      <img class="cover" id="miniCover" alt="">
+      <div class="txt"><b id="miniTitle"></b><span id="miniArtist"></span></div>
+    </button>
+    <button class="icon" id="miniPlay" aria-label="Riproduci o pausa"></button>
+    <button class="icon" id="miniNext" aria-label="Successivo"></button>
+  </div>
+  <nav>
+    <button data-tab="home">Home</button>
+    <button data-tab="search">Cerca</button>
+    <button data-tab="library">Libreria</button>
+  </nav>
+</footer>
+
+<section class="sheet" id="player" hidden aria-label="In riproduzione">
+  <div>
+    <div class="top">
+      <button class="icon" id="close" aria-label="Chiudi"></button>
+      <button class="icon" id="more" aria-label="Altre azioni"></button>
+    </div>
+    <img id="bigCover" alt="">
+    <div class="title">
+      <div class="txt"><b id="bigTitle"></b><span id="bigArtist"></span></div>
+      <button class="icon heart" id="like" aria-label="Preferito"></button>
+    </div>
+    <input type="range" id="seek" min="0" max="1000" value="0" aria-label="Posizione nel brano">
+    <div class="times"><span id="now">0:00</span><span id="total">0:00</span></div>
+    <div class="controls">
+      <button class="icon" id="shuffle" aria-label="Casuale"></button>
+      <button class="icon" id="prev" aria-label="Precedente"></button>
+      <button class="icon" id="play" aria-label="Riproduci o pausa"></button>
+      <button class="icon" id="next" aria-label="Successivo"></button>
+      <button class="icon" id="repeat" aria-label="Ripeti"></button>
+    </div>
+    <a id="credit" target="_blank" rel="noopener">Apri il brano su Audius</a>
+    <h2>Prossimi in coda</h2>
+    <div id="queue"></div>
+  </div>
+</section>
+
+<div id="menu" hidden><div id="menuBody"></div></div>
+<div id="toast" hidden role="status"></div>
+<audio id="audio" preload="auto"></audio>
+
+<script>
+'use strict';
+const API = 'https://api.audius.co/v1';
+const API_KEY = '';   // facoltativa: chiave gratuita da api.audius.co/plans se le richieste vengono rifiutate
+const GENRES = [['', 'Tutti'], ['Electronic', 'Elettronica'], ['Hip-Hop/Rap', 'Hip-Hop'], ['Pop', 'Pop'],
+  ['Rock', 'Rock'], ['Lo-Fi', 'Lo-Fi'], ['House', 'House'], ['R&B/Soul', 'R&B'], ['Jazz', 'Jazz']];
+
+const $ = id => document.getElementById(id);
+const audio = $('audio');
+
+const ICONS = {
+  play: '<path d="M8 5v14l11-7z" fill="currentColor"/>',
+  pause: '<path d="M8 5v14M16 5v14" stroke-width="4"/>',
+  next: '<path d="M6 5l10 7-10 7z" fill="currentColor"/><path d="M19 5v14"/>',
+  prev: '<path d="M18 5L8 12l10 7z" fill="currentColor"/><path d="M5 5v14"/>',
+  shuffle: '<path d="M3 7h3c5 0 7 10 12 10h3M3 17h3c2 0 3-1.500 4-3M14 10c1-1.500 2-3 4-3h3M18 4l3 3-3 3M18 14l3 3-3 3"/>',
+  repeat: '<path d="M17 3l3 3-3 3M4 11V9a3 3 0 013-3h13M7 21l-3-3 3-3M20 13v2a3 3 0 01-3 3H4"/>',
+  repeatOne: '<path d="M17 3l3 3-3 3M4 11V9a3 3 0 013-3h13M7 21l-3-3 3-3M20 13v2a3 3 0 01-3 3H4M11 10.500l1.500-1v5"/>',
+  heart: '<path d="M12 20s-8-4.700-8-10.500A4.500 4.500 0 0112 7a4.500 4.500 0 018 2.500C20 15.300 12 20 12 20z"/>',
+  more: '<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3.500"/>',
+  down: '<path d="M6 9l6 6 6-6"/>'
+};
+const setIcon = (el, name) => { el.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + ICONS[name] + '</svg>'; };
+
+/* Crea elementi senza innerHTML: titoli e nomi arrivano da sconosciuti */
+function el(tag, props, ...children) {
+  const node = Object.assign(document.createElement(tag), props || {});
+  node.append(...children.filter(c => c != null));
+  return node;
+}
+
+/* ---------- Dati salvati sul telefono ---------- */
+function load(key, fallback) {
+  try { return JSON.parse(localStorage.getItem('onda.' + key)) ?? fallback; } catch { return fallback; }
+}
+function save(key, value) {
+  try { localStorage.setItem('onda.' + key, JSON.stringify(value)); }
+  catch { toast('Impossibile salvare sul telefono'); }
+}
+let likes = load('likes', []);
+let playlists = load('playlists', []);
+let recent = load('recent', []);
+
+/* ---------- Audius ---------- */
+async function api(path, params = {}) {
+  const url = new URL(API + path);
+  Object.entries({ ...params, app_name: 'Onda' }).forEach(([k, v]) => v && url.searchParams.set(k, v));
+  if (API_KEY) url.searchParams.set('api_key', API_KEY);
+  const res = await fetch(url);
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  return (await res.json()).data || [];
+}
+const playable = t => !t.is_delete && !t.is_stream_gated && t.is_streamable !== false && t.access?.stream !== false;
+const slim = t => ({
+  id: t.id,
+  title: t.title || 'Senza titolo',
+  artist: t.user?.name || t.user?.handle || 'Sconosciuto',
+  art: t.artwork?.['480x480'] || t.artwork?.['150x150'] || '',
+  duration: t.duration || 0,
+  link: t.permalink || ''
+});
+const streamUrl = id => API + '/tracks/' + encodeURIComponent(id) + '/stream?app_name=Onda' + (API_KEY ? '&api_key=' + API_KEY : '');
+const noArt = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#322d57"/></svg>');
+function setArt(img, url) {
+  img.onerror = () => { img.onerror = null; img.src = noArt; };
+  img.src = url || noArt;
+}
+
+/* ---------- Riproduzione ---------- */
+let queue = [], order = [], pos = -1;         // order = indici di queue nell'ordine di ascolto
+let shuffle = load('shuffle', false);
+let repeat = load('repeat', 'off');           // off | all | one
+let failures = 0, seeking = false;
+const current = () => queue[order[pos]];
+
+function mix(list) {
+  for (let i = list.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [list[i], list[j]] = [list[j], list[i]];
+  }
+  return list;
+}
+function playList(list, index) {
+  queue = list.slice();
+  order = queue.map((_, i) => i);
+  if (shuffle) order = [index, ...mix(order.filter(i => i !== index))];
+  pos = shuffle ? 0 : index;
+  failures = 0;
+  start();
+}
+function start() {
+  const t = current();
+  if (!t) return;
+  audio.src = streamUrl(t.id);
+  resume();
+  recent = [t, ...recent.filter(r => r.id !== t.id)].slice(0, 30);
+  save('recent', recent);
+  showTrack();
+}
+function resume() {
+  audio.play().catch(e => { if (e.name === 'NotAllowedError') toast('Tocca play per avviare'); });
+}
+function toggle() { if (current()) audio.paused ? resume() : audio.pause(); }
+function next(auto) {
+  if (!current()) return;
+  if (auto && repeat === 'one') { audio.currentTime = 0; resume(); return; }
+  if (pos < order.length - 1) pos++;
+  else if (repeat === 'all' || !auto) pos = 0;
+  else return;
+  start();
+}
+function previous() {
+  if (!current()) return;
+  if (audio.currentTime > 3 || (pos === 0 && repeat !== 'all')) { audio.currentTime = 0; return; }
+  pos = pos > 0 ? pos - 1 : order.length - 1;
+  start();
+}
+function enqueue(track, asNext) {
+  if (!current()) return playList([track], 0);
+  queue.push(track);
+  order.splice(asNext ? pos + 1 : order.length, 0, queue.length - 1);
+  showQueue();
+  toast(asNext ? 'Suonerà subito dopo' : 'Aggiunto alla coda');
+}
+function toggleShuffle() {
+  shuffle = !shuffle;
+  save('shuffle', shuffle);
+  if (current()) {
+    const here = order[pos];
+    if (shuffle) { order = [here, ...mix(order.filter(i => i !== here))]; pos = 0; }
+    else { order = queue.map((_, i) => i); pos = here; }
+  }
+  showModes();
+  showQueue();
+}
+
+audio.addEventListener('ended', () => next(true));
+audio.addEventListener('playing', () => { failures = 0; });
+audio.addEventListener('play', showState);
+audio.addEventListener('pause', showState);
+audio.addEventListener('error', () => {
+  if (!current()) return;
+  if (++failures >= 3 || pos >= order.length - 1) { toast('Brano non disponibile. Controlla la connessione.'); showState(); return; }
+  toast('Brano non disponibile, passo al prossimo');
+  pos++;
+  start();
+});
+audio.addEventListener('timeupdate', () => {
+  const d = duration();
+  const f = d ? audio.currentTime / d : 0;
+  $('miniBar').style.width = f * 100 + '%';
+  if (!seeking) { $('seek').value = f * 1000; $('now').textContent = clock(audio.currentTime); }
+  $('total').textContent = clock(d);
+});
+audio.addEventListener('loadedmetadata', updatePosition);
+audio.addEventListener('seeked', updatePosition);
+
+const duration = () => Number.isFinite(audio.duration) ? audio.duration : (current()?.duration || 0);
+const clock = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+
+/* Comandi dalla schermata di blocco e dalle cuffie */
+if ('mediaSession' in navigator) {
+  const actions = {
+    play: resume, pause: () => audio.pause(), previoustrack: previous, nexttrack: () => next(false),
+    seekto: e => { audio.currentTime = e.seekTime; }
+  };
+  for (const [name, fn] of Object.entries(actions)) {
+    try { navigator.mediaSession.setActionHandler(name, fn); } catch {}
+  }
+}
+function updatePosition() {
+  const d = duration();
+  if (!d || !navigator.mediaSession?.setPositionState) return;
+  try { navigator.mediaSession.setPositionState({ duration: d, position: Math.min(audio.currentTime, d), playbackRate: 1 }); } catch {}
+}
+
+/* ---------- Aggiornamento del player ---------- */
+function showTrack() {
+  const t = current();
+  $('mini').hidden = !t;
+  if (!t) return;
+  $('miniTitle').textContent = $('bigTitle').textContent = t.title;
+  $('miniArtist').textContent = $('bigArtist').textContent = t.artist;
+  setArt($('miniCover'), t.art);
+  setArt($('bigCover'), t.art);
+  $('credit').href = 'https://audius.co' + (t.link.startsWith('/') ? t.link : '');
+  $('seek').value = 0; $('now').textContent = '0:00'; $('total').textContent = clock(t.duration);
+  if ('mediaSession' in navigator && window.MediaMetadata) {
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: t.title, artist: t.artist,
+      artwork: t.art ? [{ src: t.art, sizes: '480x480' }] : []
+    });
+  }
+  showLike();
+  showQueue();
+  markPlaying();
+  showState();
+}
+function showState() {
+  const name = audio.paused ? 'play' : 'pause';
+  setIcon($('play'), name);
+  setIcon($('miniPlay'), name);
+}
+function showModes() {
+  $('shuffle').classList.toggle('on', shuffle);
+  $('shuffle').setAttribute('aria-pressed', shuffle);
+  $('repeat').classList.toggle('on', repeat !== 'off');
+  setIcon($('repeat'), repeat === 'one' ? 'repeatOne' : 'repeat');
+}
+const isLiked = t => likes.some(l => l.id === t.id);
+function showLike() {
+  const t = current();
+  const on = !!t && isLiked(t);
+  $('like').classList.toggle('on', on);
+  $('like').setAttribute('aria-pressed', on);
+}
+function toggleLike(t) {
+  likes = isLiked(t) ? likes.filter(l => l.id !== t.id) : [t, ...likes];
+  save('likes', likes);
+  showLike();
+  toast(isLiked(t) ? 'Aggiunto ai preferiti' : 'Rimosso dai preferiti');
+  if (tab === 'library') render();
+}
+function showQueue() {
+  const upcoming = order.slice(pos + 1, pos + 31);
+  $('queue').replaceChildren(...(upcoming.length
+    ? upcoming.map((qi, i) => row(queue[qi], () => { pos += i + 1; start(); }))
+    : [el('p', { className: 'msg', textContent: 'La coda è vuota' })]));
+}
+function markPlaying() {
+  const id = current()?.id;
+  document.querySelectorAll('#view .row').forEach(r => r.classList.toggle('playing', r.dataset.id === id));
+}
+
+/* ---------- Elenchi, menu, avvisi ---------- */
+function row(t, onPlay, extra) {
+  const img = el('img', { className: 'cover', alt: '', loading: 'lazy' });
+  setArt(img, t.art);
+  const more = el('button', { className: 'icon', ariaLabel: 'Azioni per ' + t.title, onclick: () => trackMenu(t, extra) });
+  more.setAttribute('aria-label', 'Azioni per ' + t.title);
+  setIcon(more, 'more');
+  const node = el('div', { className: 'row' + (current()?.id === t.id ? ' playing' : '') },
+    el('button', { className: 'main', onclick: onPlay }, img,
+      el('div', { className: 'txt' }, el('b', { textContent: t.title }),
+        el('span', { textContent: t.artist + (t.duration ? ' · ' + clock(t.duration) : '') }))),
+    more);
+  node.dataset.id = t.id;
+  return node;
+}
+const trackRows = (list, extraFor) => list.map((t, i) => row(t, () => playList(list, i), extraFor?.(t)));
+
+function openMenu(title, options) {
+  $('menuBody').replaceChildren(el('h2', { textContent: title }),
+    ...[...options, ['Annulla', () => {}]].map(([label, fn]) =>
+      el('button', { textContent: label, onclick: () => { $('menu').hidden = true; fn(); } })));
+  $('menu').hidden = false;
+}
+function trackMenu(t, extra) {
+  openMenu(t.title, [
+    [isLiked(t) ? 'Togli dai preferiti' : 'Aggiungi ai preferiti', () => toggleLike(t)],
+    ['Riproduci dopo', () => enqueue(t, true)],
+    ['Aggiungi alla coda', () => enqueue(t, false)],
+    ['Aggiungi a una playlist', () => playlistMenu(t)],
+    ...(extra ? [extra] : [])
+  ]);
+}
+function newPlaylist(track) {
+  const name = (prompt('Nome della playlist') || '').trim();
+  if (!name) return;
+  playlists.push({ id: Date.now().toString(36), name, tracks: track ? [track] : [] });
+  save('playlists', playlists);
+  toast('Playlist creata');
+  if (tab === 'library') render();
+}
+function playlistMenu(t) {
+  openMenu('Aggiungi a', [
+    ['+ Nuova playlist', () => newPlaylist(t)],
+    ...playlists.map(p => [p.name, () => {
+      if (p.tracks.some(x => x.id === t.id)) return toast('È già in questa playlist');
+      p.tracks.push(t);
+      save('playlists', playlists);
+      toast('Aggiunto a ' + p.name);
+      if (tab === 'library') render();
+    }])
+  ]);
+}
+let toastTimer;
+function toast(text) {
+  $('toast').textContent = text;
+  $('toast').hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { $('toast').hidden = true; }, 2200);
+}
+
+/* ---------- Schermate ---------- */
+let tab = 'home', genre = '', period = 'week', query = '', openList = null, request = 0;
+
+async function fill(box, path, params, empty) {
+  const mine = ++request;
+  box.replaceChildren(el('p', { className: 'msg', textContent: 'Carico…' }));
+  try {
+    const tracks = (await api(path, params)).filter(playable).map(slim);
+    if (mine !== request) return;   // nel frattempo è partita un'altra richiesta
+    box.replaceChildren(...(tracks.length ? trackRows(tracks) : [el('p', { className: 'msg', textContent: empty })]));
+  } catch (e) {
+    if (mine !== request) return;
+    box.replaceChildren(el('div', { className: 'msg' },
+      el('p', { textContent: 'Non riesco a contattare Audius (' + e.message + ').' }),
+      el('p', {}, el('button', { className: 'btn', textContent: 'Riprova', onclick: () => fill(box, path, params, empty) }))));
+  }
+}
+const chips = (options, selected, pick) => el('div', { className: 'chips' }, ...options.map(([value, label]) =>
+  el('button', { className: 'chip' + (value === selected ? ' on' : ''), textContent: label, onclick: () => { pick(value); render(); } })));
+
+const screens = {
+  home(view) {
+    const box = el('div');
+    view.append(el('h1', { textContent: 'Di tendenza' }),
+      chips([['week', 'Settimana'], ['month', 'Mese'], ['allTime', 'Di sempre']], period, v => { period = v; }),
+      chips(GENRES, genre, v => { genre = v; }), box);
+    fill(box, '/tracks/trending', { time: period, genre, limit: 50 }, 'Nessun brano per questo filtro');
+  },
+  search(view) {
+    const box = el('div');
+    let timer;
+    const run = () => {
+      if (query.trim()) fill(box, '/tracks/search', { query: query.trim(), limit: 50 }, 'Nessun risultato');
+      else { request++; box.replaceChildren(el('p', { className: 'msg', textContent: 'Cerca un brano o un artista' })); }
+    };
+    const input = el('input', { className: 'search', type: 'search', placeholder: 'Brani o artisti', value: query,
+      oninput: () => { query = input.value; clearTimeout(timer); timer = setTimeout(run, 400); } });
+    input.setAttribute('aria-label', 'Cerca');
+    view.append(el('h1', { textContent: 'Cerca' }), input, box);
+    run();
+  },
+  library(view) {
+    request++;
+    if (openList) return listScreen(view);
+    const open = id => () => { openList = id; render(); };
+    const item = (name, count, id) => el('button', { className: 'item', onclick: open(id) },
+      el('span', { textContent: name }), el('small', { textContent: count === 1 ? '1 brano' : count + ' brani' }));
+    view.append(el('h1', { textContent: 'Libreria' }),
+      item('♥ Preferiti', likes.length, 'likes'),
+      item('Ascoltati di recente', recent.length, 'recent'),
+      el('h2', { textContent: 'Le tue playlist' }),
+      ...playlists.map(p => item(p.name, p.tracks.length, p.id)),
+      el('div', { className: 'actions' }, el('button', { className: 'btn', textContent: 'Nuova playlist', onclick: () => newPlaylist() })));
+  }
+};
+function listScreen(view) {
+  const playlist = playlists.find(p => p.id === openList);
+  const name = openList === 'likes' ? 'Preferiti' : openList === 'recent' ? 'Ascoltati di recente' : playlist?.name;
+  const tracks = openList === 'likes' ? likes : openList === 'recent' ? recent : (playlist?.tracks || []);
+  const back = () => { openList = null; render(); };
+  const removeFrom = playlist && (t => ['Togli da questa playlist', () => {
+    playlist.tracks = playlist.tracks.filter(x => x.id !== t.id);
+    save('playlists', playlists);
+    render();
+  }]);
+  view.append(el('h1', { textContent: name }), el('div', { className: 'actions' },
+    el('button', { className: 'btn alt', textContent: '‹ Libreria', onclick: back }),
+    tracks.length ? el('button', { className: 'btn', textContent: 'Riproduci tutto',
+      onclick: () => playList(tracks, shuffle ? Math.floor(Math.random() * tracks.length) : 0) }) : null,
+    playlist ? el('button', { className: 'btn alt', textContent: 'Elimina', onclick: () => {
+      if (!confirm('Eliminare la playlist "' + playlist.name + '"?')) return;
+      playlists = playlists.filter(p => p !== playlist);
+      save('playlists', playlists);
+      back();
+    } }) : null),
+    ...(tracks.length ? trackRows(tracks, removeFrom) : [el('p', { className: 'msg', textContent: 'Ancora vuota. Aggiungi brani con il pulsante ⋯' })]));
+}
+function render() {
+  const view = $('view');
+  view.replaceChildren();
+  screens[tab](view);
+  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
+}
+
+/* ---------- Avvio ---------- */
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
+  tab = b.dataset.tab; openList = null; render(); window.scrollTo(0, 0);
+});
+$('openPlayer').onclick = () => { $('player').hidden = false; document.body.style.overflow = 'hidden'; };
+$('close').onclick = () => { $('player').hidden = true; document.body.style.overflow = ''; };
+$('play').onclick = $('miniPlay').onclick = toggle;
+$('next').onclick = $('miniNext').onclick = () => next(false);
+$('prev').onclick = previous;
+$('shuffle').onclick = toggleShuffle;
+$('repeat').onclick = () => { repeat = { off: 'all', all: 'one', one: 'off' }[repeat]; save('repeat', repeat); showModes(); };
+$('like').onclick = () => current() && toggleLike(current());
+$('more').onclick = () => current() && trackMenu(current());
+$('menu').onclick = e => { if (e.target === $('menu')) $('menu').hidden = true; };
+$('seek').oninput = () => { seeking = true; $('now').textContent = clock($('seek').value / 1000 * duration()); };
+$('seek').onchange = () => { if (duration()) audio.currentTime = $('seek').value / 1000 * duration(); seeking = false; };
+
+setIcon($('next'), 'next'); setIcon($('miniNext'), 'next'); setIcon($('prev'), 'prev');
+setIcon($('shuffle'), 'shuffle'); setIcon($('like'), 'heart'); setIcon($('more'), 'more'); setIcon($('close'), 'down');
+showModes();
+showState();
+render();
+</script>
+</body>
+</html>
