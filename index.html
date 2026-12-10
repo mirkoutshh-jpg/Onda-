@@ -202,8 +202,14 @@ let db, objectUrl = '';
 const done = req => new Promise((ok, ko) => { req.onsuccess = () => ok(req.result); req.onerror = () => ko(req.error); });
 const store = mode => db.transaction('files', mode).objectStore('files');
 function openDb() {
-  const req = indexedDB.open('onda', 1);
-  req.onupgradeneeded = () => req.result.createObjectStore('files', { keyPath: 'track.id' });
+  /* v2: chiavi esterne (put(item, id)) invece del keyPath annidato; se esisteva già uno store
+     creato con uno schema diverso, lo ricreo (altrimenti put() dà DataError). */
+  const req = indexedDB.open('onda', 2);
+  req.onupgradeneeded = () => {
+    const d = req.result;
+    if (d.objectStoreNames.contains('files')) d.deleteObjectStore('files');
+    d.createObjectStore('files');
+  };
   return done(req);
 }
 function remember(item) {
@@ -268,7 +274,7 @@ async function importFiles(files) {
           art: '', duration: await readDuration(blob), link: '' },
         blob, cover: tags.cover || null
       };
-      await done(store('readwrite').put(item));
+      await done(store('readwrite').put(item, item.track.id));
       remember(item);
       added++;
     } catch (e) {
