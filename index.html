@@ -253,24 +253,33 @@ function readDuration(file) {
 }
 async function importFiles(files) {
   if (!db) return toast('Questo browser non permette di salvare i file');
-  let added = 0;
-  for (const file of files) {
+  let added = 0, failed = 0, lastError = '';
+  for (const [n, file] of files.entries()) {
     const id = 'local:' + file.name + ':' + file.size;
     if (locals.has(id)) continue;
-    toast('Importo ' + file.name);
+    toast('Importo ' + (n + 1) + ' di ' + files.length + ': ' + file.name);
     try {
-      const tags = await readTags(file);
+      /* Su iPhone il file scelto dal selettore è temporaneo e Safari può rifiutarsi di salvarlo
+         così com'è: lo copio prima in memoria. */
+      const blob = new Blob([await file.arrayBuffer()], { type: file.type || 'audio/mpeg' });
+      const tags = await readTags(blob).catch(() => ({}));
       const item = {
         track: { id, title: tags.title || file.name.replace(/( \[[\w-]{11}\])?\.\w+$/, ''), artist: tags.artist || 'I miei MP3',
-          art: '', duration: await readDuration(file), link: '' },
-        blob: file, cover: tags.cover || null
+          art: '', duration: await readDuration(blob), link: '' },
+        blob, cover: tags.cover || null
       };
       await done(store('readwrite').put(item));
       remember(item);
       added++;
-    } catch { toast('Non riesco a salvare ' + file.name + ': spazio esaurito?'); break; }
+    } catch (e) {
+      failed++;
+      lastError = e?.name || e?.message || 'errore';
+      if (lastError === 'QuotaExceededError') break;   // spazio davvero finito: inutile continuare
+    }
   }
-  if (added) toast(added === 1 ? '1 brano aggiunto' : added + ' brani aggiunti');
+  if (failed) toast(failed + (failed === 1 ? ' brano non salvato' : ' brani non salvati') + ' (' + lastError + ')' +
+    (lastError === 'QuotaExceededError' ? ': spazio esaurito' : ''));
+  else if (added) toast(added === 1 ? '1 brano aggiunto' : added + ' brani aggiunti');
   navigator.storage?.persist?.();
   render();
 }
