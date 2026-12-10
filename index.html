@@ -124,7 +124,6 @@ input[type=range]{width:100%;accent-color:var(--accent);height:32px}
 <div id="menu" hidden><div id="menuBody"></div></div>
 <div id="toast" hidden role="status"></div>
 <audio id="audio" preload="auto"></audio>
-<input type="file" id="picker" multiple accept="audio/*,.mp3,.m4a,.aac,.wav,.flac" hidden>
 
 <script>
 'use strict';
@@ -194,112 +193,97 @@ function setArt(img, url) {
   img.src = url || noArt;
 }
 
-/* ---------- I miei file (restano sul dispositivo) ---------- */
-let localTracks = [];
-const localUrls = new Map(), knownFiles = new Map();   // id -> indirizzo, "nome|dimensione" -> id
-const database = new Promise((ok, no) => {
-  const r = indexedDB.open('onda', 1);
-  r.onupgradeneeded = () => r.result.createObjectStore('files', { keyPath: 'id' });
-  r.onsuccess = () => ok(r.result);
-  r.onerror = () => no(r.error);
-});
-database.catch(() => {});
-async function store(mode, run) {
-  const tx = (await database).transaction('files', mode);
-  const req = run(tx.objectStore('files'));
-  return new Promise((ok, no) => {
-    tx.oncomplete = () => ok(req.result);
-    tx.onabort = tx.onerror = () => no(tx.error);
+/* ---------- I miei MP3 (restano salvati sul dispositivo) ---------- */
+const locals = new Map();                       // id -> { track, blob, artUrl }
+let db, objectUrl = '';
+
+const done = req => new Promise((ok, ko) => { req.onsuccess = () => ok(req.result); req.onerror = () => ko(req.error); });
+const store = mode => db.transaction('files', mode).objectStore('files');
+function openDb() {
+  const req = indexedDB.open('onda', 1);
+  req.onupgradeneeded = () => req.result.createObjectStore('files', { keyPath: 'track.id' });
+  return done(req);
+}
+function remember(item) {
+  locals.set(item.track.id, { ...item, artUrl: item.cover ? URL.createObjectURL(item.cover) : '' });
+}
+
+/* Legge titolo, artista e copertina dai tag ID3 del file */
+async function readTags(file) {
+  const head = new Uint8Array(await file.slice(0, 10).arrayBuffer());
+  const tags = {};
+  if (head.length < 10 || String.fromCharCode(...head.slice(0, 3)) !== 'ID3' || head[3] < 3) return tags;
+  const safe = (b, i) => b[i] * 2097152 + b[i + 1] * 16384 + b[i + 2] * 128 + b[i + 3];
+  const plain = (b, i) => b[i] * 16777216 + b[i + 1] * 65536 + b[i + 2] * 256 + b[i + 3];
+  const data = new Uint8Array(await file.slice(10, 10 + safe(head, 6)).arrayBuffer());
+  const encodings = ['latin1', 'utf-16', 'utf-16be', 'utf-8'];
+  const text = (b, enc) => new TextDecoder(encodings[enc] || 'utf-8').decode(b).replace(/\0+$/, '').trim();
+  for (let i = 0; i + 10 <= data.length;) {
+    const id = String.fromCharCode(...data.slice(i, i + 4));
+    const size = head[3] === 4 ? safe(data, i + 4) : plain(data, i + 4);
+    if (!/^[A-Z0-9]{4}$/.test(id) || !size || i + 10 + size > data.length) break;
+    const body = data.slice(i + 10, i + 10 + size);
+    if (id === 'TIT2') tags.title = text(body.slice(1), body[0]);
+    if (id === 'TPE1') tags.artist = text(body.slice(1), body[0]);
+    if (id === 'APIC') {
+      const wide = body[0] === 1 || body[0] === 2;
+      let j = body.indexOf(0, 1);
+      const mime = text(body.slice(1, j), 0);
+      j += 2;                                   // fine del tipo e byte "tipo immagine"
+      if (wide) { while (j + 1 < body.length && (body[j] || body[j + 1])) j += 2; j += 2; }
+      else j = body.indexOf(0, j) + 1;
+      tags.cover = new Blob([body.slice(j)], { type: mime });
+    }
+    i += 10 + size;
+  }
+  return tags;
+}
+function readDuration(file) {
+  return new Promise(ok => {
+    const probe = new Audio(), url = URL.createObjectURL(file);
+    const end = d => { clearTimeout(timer); URL.revokeObjectURL(url); ok(Number.isFinite(d) ? d : 0); };
+    const timer = setTimeout(() => end(0), 3000);
+    probe.onloadedmetadata = () => end(probe.duration);
+    probe.onerror = () => end(0);
+    probe.preload = 'metadata';
+    probe.src = url;
   });
 }
-function register(r) {
-  localUrls.set(r.id, URL.createObjectURL(r.blob));
-  knownFiles.set(r.name + '|' + r.size, r.id);
-  localTracks.push({ id: r.id, title: r.title, artist: r.artist, art: '', duration: 0, link: '', local: true });
-}
-async function loadFiles() {
-  try {
-    const records = await store('readonly', s => s.getAll());
-    records.sort((a, b) => a.added - b.added).forEach(register);
-    if (tab === 'library') render();
-  } catch { toast('I tuoi file non sono accessibili in questo browser'); }
-}
-/* Titolo e artista scritti dentro l'MP3 (etichette ID3), se presenti */
-async function readTags(file) {
-  const out = {};
-  try {
-    const head = new Uint8Array(await file.slice(0, 10).arrayBuffer());
-    const version = head[3];
-    if (String.fromCharCode(...head.slice(0, 3)) !== 'ID3' || version < 3) return out;
-    const safe = (b, i) => (b[i] << 21) | (b[i + 1] << 14) | (b[i + 2] << 7) | b[i + 3];
-    const data = new Uint8Array(await file.slice(10, 10 + Math.min(safe(head, 6), 5e6)).arrayBuffer());
-    const view = new DataView(data.buffer);
-    for (let i = 0; i + 10 <= data.length;) {
-      const id = String.fromCharCode(...data.slice(i, i + 4));
-      const len = version === 4 ? safe(data, i + 4) : view.getUint32(i + 4);
-      if (!/^[A-Z0-9]{4}$/.test(id) || len <= 0) break;
-      if (id === 'TIT2' || id === 'TPE1') {
-        const body = data.slice(i + 10, i + 10 + len);
-        const encoding = ['iso-8859-1', 'utf-16', 'utf-16be', 'utf-8'][body[0]] || 'utf-8';
-        out[id === 'TIT2' ? 'title' : 'artist'] = new TextDecoder(encoding).decode(body.slice(1)).replace(/\0+$/, '').trim();
-      }
-      i += 10 + len;
-    }
-  } catch {}
-  return out;
-}
-async function addFiles(files) {
-  let added = 0, failed = 0, skipped = 0;
-  navigator.storage?.persist?.().catch(() => {});
-  toast('Aggiungo…');
+async function importFiles(files) {
+  if (!db) return toast('Questo browser non permette di salvare i file');
+  let added = 0;
   for (const file of files) {
-    const ext = (file.name.split('.').pop() || '').toLowerCase();
-    if (!file.type.startsWith('audio/') && !['mp3', 'm4a', 'aac', 'wav', 'flac'].includes(ext)) { failed++; continue; }
-    if (knownFiles.has(file.name + '|' + file.size)) { skipped++; continue; }
+    const id = 'local:' + file.name + ':' + file.size;
+    if (locals.has(id)) continue;
+    toast('Importo ' + file.name);
     try {
-      const type = file.type || { m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac' }[ext] || 'audio/mpeg';
       const tags = await readTags(file);
-      const parts = file.name.replace(/\.[^.]+$/, '').split(' - ');   // "Artista - Titolo"
-      const record = {
-        id: 'local:' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
-        title: tags.title || (parts.length > 1 ? parts.slice(1).join(' - ') : parts[0]),
-        artist: tags.artist || (parts.length > 1 ? parts[0] : 'Sconosciuto'),
-        name: file.name, size: file.size, added: Date.now(),
-        blob: new Blob([await file.arrayBuffer()], { type })
+      const item = {
+        track: { id, title: tags.title || file.name.replace(/( \[[\w-]{11}\])?\.\w+$/, ''), artist: tags.artist || 'I miei MP3',
+          art: '', duration: await readDuration(file), link: '' },
+        blob: file, cover: tags.cover || null
       };
-      await store('readwrite', s => s.put(record));
-      register(record);
+      await done(store('readwrite').put(item));
+      remember(item);
       added++;
-    } catch { failed++; }
+    } catch { toast('Non riesco a salvare ' + file.name + ': spazio esaurito?'); break; }
   }
-  if (tab === 'library') render();
-  toast([added === 1 ? '1 brano aggiunto' : added + ' brani aggiunti',
-    skipped ? skipped + ' già presenti' : '', failed ? failed + ' non riusciti' : ''].filter(Boolean).join(', '));
-}
-async function deleteFile(track) {
-  if (!confirm('Eliminare "' + track.title + '" da Onda?')) return;
-  try { await store('readwrite', s => s.delete(track.id)); }
-  catch { return toast('Non riesco a eliminarlo'); }
-  const others = list => list.filter(x => x.id !== track.id);
-  localTracks = others(localTracks);
-  for (const [key, id] of knownFiles) if (id === track.id) knownFiles.delete(key);
-  likes = others(likes); save('likes', likes);
-  recent = others(recent); save('recent', recent);
-  playlists.forEach(p => { p.tracks = others(p.tracks); }); save('playlists', playlists);
-
-  const playingNow = current();
-  queue = others(order.map(i => queue[i]));
-  order = queue.map((_, i) => i);
-  pos = queue.indexOf(playingNow);
-  if (playingNow?.id === track.id) {   // stavo ascoltando proprio quello
-    audio.pause(); audio.removeAttribute('src'); audio.load();
-    queue = []; order = []; pos = -1;
-    $('mini').hidden = true;
-  } else showQueue();
-  URL.revokeObjectURL(localUrls.get(track.id));
-  localUrls.delete(track.id);
+  if (added) toast(added === 1 ? '1 brano aggiunto' : added + ' brani aggiunti');
+  navigator.storage?.persist?.();
   render();
 }
+async function removeLocal(t) {
+  if (!confirm('Eliminare "' + t.title + '" da Onda?')) return;
+  try { await done(store('readwrite').delete(t.id)); } catch { return toast('Non riesco a eliminarlo'); }
+  locals.delete(t.id);
+  const keep = list => list.filter(x => x.id !== t.id);
+  likes = keep(likes); recent = keep(recent);
+  playlists.forEach(p => { p.tracks = keep(p.tracks); });
+  save('likes', likes); save('recent', recent); save('playlists', playlists);
+  render();
+}
+const localTracks = () => [...locals.values()].map(x => x.track)
+  .sort((a, b) => a.artist.localeCompare(b.artist) || a.title.localeCompare(b.title));
 
 /* ---------- Riproduzione ---------- */
 let queue = [], order = [], pos = -1;         // order = indici di queue nell'ordine di ascolto
@@ -326,7 +310,9 @@ function playList(list, index) {
 function start() {
   const t = current();
   if (!t) return;
-  audio.src = t.local ? (localUrls.get(t.id) || '') : streamUrl(t.id);
+  if (objectUrl) URL.revokeObjectURL(objectUrl);
+  objectUrl = locals.has(t.id) ? URL.createObjectURL(locals.get(t.id).blob) : '';
+  audio.src = objectUrl || streamUrl(t.id);
   resume();
   recent = [t, ...recent.filter(r => r.id !== t.id)].slice(0, 30);
   save('recent', recent);
@@ -375,7 +361,7 @@ audio.addEventListener('play', showState);
 audio.addEventListener('pause', showState);
 audio.addEventListener('error', () => {
   if (!current()) return;
-  if (++failures >= 3 || pos >= order.length - 1) { toast(current().local ? 'Questo file non si può riprodurre' : 'Brano non disponibile. Controlla la connessione.'); showState(); return; }
+  if (++failures >= 3 || pos >= order.length - 1) { toast('Brano non disponibile. Controlla la connessione.'); showState(); return; }
   toast('Brano non disponibile, passo al prossimo');
   pos++;
   start();
@@ -416,15 +402,16 @@ function showTrack() {
   if (!t) return;
   $('miniTitle').textContent = $('bigTitle').textContent = t.title;
   $('miniArtist').textContent = $('bigArtist').textContent = t.artist;
-  setArt($('miniCover'), t.art);
-  setArt($('bigCover'), t.art);
-  $('credit').hidden = !!t.local;
+  const art = locals.get(t.id)?.artUrl || t.art;
+  setArt($('miniCover'), art);
+  setArt($('bigCover'), art);
+  $('credit').hidden = t.id.startsWith('local:');
   $('credit').href = 'https://audius.co' + (t.link.startsWith('/') ? t.link : '');
   $('seek').value = 0; $('now').textContent = '0:00'; $('total').textContent = clock(t.duration);
   if ('mediaSession' in navigator && window.MediaMetadata) {
     navigator.mediaSession.metadata = new MediaMetadata({
       title: t.title, artist: t.artist,
-      artwork: t.art ? [{ src: t.art, sizes: '480x480' }] : [{ src: 'icona.png', sizes: '512x512', type: 'image/png' }]
+      artwork: art ? [{ src: art, sizes: '480x480' }] : []
     });
   }
   showLike();
@@ -471,7 +458,7 @@ function markPlaying() {
 /* ---------- Elenchi, menu, avvisi ---------- */
 function row(t, onPlay, extra) {
   const img = el('img', { className: 'cover', alt: '', loading: 'lazy' });
-  setArt(img, t.art);
+  setArt(img, locals.get(t.id)?.artUrl || t.art);
   const more = el('button', { className: 'icon', ariaLabel: 'Azioni per ' + t.title, onclick: () => trackMenu(t, extra) });
   more.setAttribute('aria-label', 'Azioni per ' + t.title);
   setIcon(more, 'more');
@@ -576,8 +563,8 @@ const screens = {
     const item = (name, count, id) => el('button', { className: 'item', onclick: open(id) },
       el('span', { textContent: name }), el('small', { textContent: count === 1 ? '1 brano' : count + ' brani' }));
     view.append(el('h1', { textContent: 'Libreria' }),
+      item('I miei MP3', locals.size, 'files'),
       item('♥ Preferiti', likes.length, 'likes'),
-      item('♫ I miei file', localTracks.length, 'files'),
       item('Ascoltati di recente', recent.length, 'recent'),
       el('h2', { textContent: 'Le tue playlist' }),
       ...playlists.map(p => item(p.name, p.tracks.length, p.id)),
@@ -586,18 +573,24 @@ const screens = {
 };
 function listScreen(view) {
   const playlist = playlists.find(p => p.id === openList);
-  const files = openList === 'files';
-  const name = files ? 'I miei file' : openList === 'likes' ? 'Preferiti' : openList === 'recent' ? 'Ascoltati di recente' : playlist?.name;
-  const tracks = files ? localTracks : openList === 'likes' ? likes : openList === 'recent' ? recent : (playlist?.tracks || []);
+  const name = openList === 'files' ? 'I miei MP3' : openList === 'likes' ? 'Preferiti' : openList === 'recent' ? 'Ascoltati di recente' : playlist?.name;
+  const tracks = openList === 'files' ? localTracks() : openList === 'likes' ? likes : openList === 'recent' ? recent : (playlist?.tracks || []);
   const back = () => { openList = null; render(); };
-  const removeFrom = files ? t => ['Elimina il file da Onda', () => deleteFile(t)] : playlist && (t => ['Togli da questa playlist', () => {
+  let picker = null;
+  if (openList === 'files') {
+    const input = el('input', { type: 'file', accept: 'audio/*,.mp3,.m4a', multiple: true, hidden: true,
+      onchange: () => importFiles([...input.files]) });
+    picker = el('span', {}, input, el('button', { className: 'btn', textContent: '+ Aggiungi file', onclick: () => input.click() }));
+  }
+  const removeFile = openList === 'files' && (t => ['Elimina da Onda', () => removeLocal(t)]);
+  const removeFrom = playlist && (t => ['Togli da questa playlist', () => {
     playlist.tracks = playlist.tracks.filter(x => x.id !== t.id);
     save('playlists', playlists);
     render();
   }]);
   view.append(el('h1', { textContent: name }), el('div', { className: 'actions' },
     el('button', { className: 'btn alt', textContent: '‹ Libreria', onclick: back }),
-    files ? el('button', { className: 'btn', textContent: 'Aggiungi file', onclick: () => $('picker').click() }) : null,
+    picker,
     tracks.length ? el('button', { className: 'btn', textContent: 'Riproduci tutto',
       onclick: () => playList(tracks, shuffle ? Math.floor(Math.random() * tracks.length) : 0) }) : null,
     playlist ? el('button', { className: 'btn alt', textContent: 'Elimina', onclick: () => {
@@ -606,7 +599,7 @@ function listScreen(view) {
       save('playlists', playlists);
       back();
     } }) : null),
-    ...(tracks.length ? trackRows(tracks, removeFrom) : [el('p', { className: 'msg', textContent: files ? 'Tocca "Aggiungi file" e scegli i tuoi MP3' : 'Ancora vuota. Aggiungi brani con il pulsante ⋯' })]));
+    ...(tracks.length ? trackRows(tracks, removeFrom || removeFile) : [el('p', { className: 'msg', textContent: openList === 'files' ? 'Ancora vuota. Tocca «+ Aggiungi file» e scegli i tuoi MP3.' : 'Ancora vuota. Aggiungi brani con il pulsante ⋯' })]));
 }
 function render() {
   const view = $('view');
@@ -632,14 +625,17 @@ $('menu').onclick = e => { if (e.target === $('menu')) $('menu').hidden = true; 
 $('seek').oninput = () => { seeking = true; $('now').textContent = clock($('seek').value / 1000 * duration()); };
 $('seek').onchange = () => { if (duration()) audio.currentTime = $('seek').value / 1000 * duration(); seeking = false; };
 
-$('picker').onchange = async () => { await addFiles([...$('picker').files]); $('picker').value = ''; };
-
 setIcon($('next'), 'next'); setIcon($('miniNext'), 'next'); setIcon($('prev'), 'prev');
 setIcon($('shuffle'), 'shuffle'); setIcon($('like'), 'heart'); setIcon($('more'), 'more'); setIcon($('close'), 'down');
 showModes();
 showState();
 render();
-loadFiles();
+openDb().then(async d => {
+  db = d;
+  (await done(store('readonly').getAll())).forEach(remember);
+  if (tab === 'library') render();
+}).catch(() => {});
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 </script>
 </body>
 </html>
