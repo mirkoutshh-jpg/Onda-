@@ -42,7 +42,17 @@ h2{font-size:19px;padding:22px 0 8px}
 .note.warn{background:var(--card);border-radius:12px;padding:12px 14px;color:var(--text)}
 .btn{background:var(--accent);color:#1b0f0b;font-weight:600;border-radius:99px;padding:10px 18px}
 .btn.alt{background:var(--card);color:var(--text)}
+.btn.on{background:var(--accent);color:#1b0f0b;font-weight:600}
 .actions{display:flex;flex-wrap:wrap;gap:8px;padding:4px 0 10px}
+.setting-card{display:flex;align-items:center;justify-content:space-between;gap:12px;background:var(--card);
+  border-radius:12px;padding:12px 14px;margin:2px 0 12px}
+.setting-card .txt b{font-size:15px}
+.setting-card .txt span{font-size:13px;white-space:normal}
+.switch{width:48px;height:28px;border-radius:99px;background:var(--line);position:relative;flex:none;transition:background .2s}
+.switch::after{content:'';position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;
+  background:var(--text);transition:transform .2s}
+.switch.on{background:var(--accent)}
+.switch.on::after{transform:translateX(20px);background:#1b0f0b}
 .item{display:flex;justify-content:space-between;width:100%;background:var(--card);border-radius:12px;padding:15px 16px;margin-bottom:8px;text-align:left}
 .item small{color:var(--muted);font-size:14px}
 footer{position:fixed;left:0;right:0;bottom:0;background:#1c1835f2;border-top:1px solid var(--line);
@@ -216,6 +226,21 @@ function remember(item) {
   locals.set(item.track.id, { ...item, artUrl: item.cover ? URL.createObjectURL(item.cover) : '' });
 }
 
+/* Estrae artista principale normalizzato (da tag ID3 o dal formato "Artista - Titolo") */
+function detectArtist(track) {
+  if (!track) return '';
+  let raw = (track.artist || '').trim();
+  if (!raw || raw.toLowerCase() === 'i miei mp3' || raw.toLowerCase() === 'sconosciuto') {
+    const parts = (track.title || '').split(/\s+[-–—]\s+/);
+    if (parts.length > 1 && parts[0].trim()) raw = parts[0].trim();
+  }
+  return raw
+    .toLowerCase()
+    .split(/\s*(?:feat\.?|ft\.?|featuring|&|,|x)\s*/i)[0]
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 /* Legge titolo, artista e copertina dai tag ID3 del file */
 async function readTags(file) {
   const head = new Uint8Array(await file.slice(0, 10).arrayBuffer());
@@ -225,7 +250,7 @@ async function readTags(file) {
   const plain = (b, i) => b[i] * 16777216 + b[i + 1] * 65536 + b[i + 2] * 256 + b[i + 3];
   const data = new Uint8Array(await file.slice(10, 10 + safe(head, 6)).arrayBuffer());
   const encodings = ['latin1', 'utf-16', 'utf-16be', 'utf-8'];
-  const text = (b, enc) => new TextDecoder(encodings[enc] || 'utf-8').decode(b).replace(/\0+$/, '').trim();
+  const text = (b, enc) => new TextDecoder(encodings[enc] || 'utf-8').decode(b).replace(/ +$/, '').trim();
   for (let i = 0; i + 10 <= data.length;) {
     const id = String.fromCharCode(...data.slice(i, i + 4));
     const size = head[3] === 4 ? safe(data, i + 4) : plain(data, i + 4);
@@ -269,8 +294,12 @@ async function importFiles(files) {
          così com'è: lo copio prima in memoria. */
       const blob = new Blob([await file.arrayBuffer()], { type: file.type || 'audio/mpeg' });
       const tags = await readTags(blob).catch(() => ({}));
+      const cleanName = file.name.replace(/( \[[\w-]{11}\])?\.\w+$/, '');
+      const nameParts = cleanName.split(/\s+[-–—]\s+/);
+      const fallbackArtist = nameParts.length > 1 ? nameParts[0].trim() : 'I miei MP3';
+      const fallbackTitle = nameParts.length > 1 ? nameParts.slice(1).join(' - ').trim() : cleanName;
       const item = {
-        track: { id, title: tags.title || file.name.replace(/( \[[\w-]{11}\])?\.\w+$/, ''), artist: tags.artist || 'I miei MP3',
+        track: { id, title: tags.title || fallbackTitle, artist: tags.artist || fallbackArtist,
           art: '', duration: await readDuration(blob), link: '' },
         blob, cover: tags.cover || null
       };
@@ -350,6 +379,7 @@ const localTracks = () => [...locals.values()].map(x => x.track)
 /* ---------- Riproduzione ---------- */
 let queue = [], order = [], pos = -1;         // order = indici di queue nell'ordine di ascolto
 let shuffle = load('shuffle', false);
+let diffArtist = load('diffArtist', false);   // evita di riprodurre lo stesso cantante di fila
 let repeat = load('repeat', 'off');           // off | all | one
 let failures = 0, seeking = false;
 const current = () => queue[order[pos]];
@@ -361,11 +391,44 @@ function mix(list) {
   }
   return list;
 }
-function playList(list, index) {
+
+/* Costruisce l'ordine dei brani evitando cantanti consecutivi uguali quando diffArtist è attivo */
+function buildOrder(startIdx, randomized) {
+  const total = queue.length;
+  if (!total) return [];
+  let pool = queue.map((_, i) => i).filter(i => i !== startIdx);
+  if (randomized) pool = mix(pool);
+  if (!diffArtist) return [startIdx, ...pool];
+
+  const result = [startIdx];
+  let lastArtist = detectArtist(queue[startIdx]);
+  while (pool.length) {
+    let pickAt = pool.findIndex(i => {
+      const a = detectArtist(queue[i]);
+      return !lastArtist || !a || a !== lastArtist;
+    });
+    if (pickAt === -1) pickAt = 0; // se restano solo brani dello stesso cantante, prosegue comunque
+    const chosen = pool.splice(pickAt, 1)[0];
+    result.push(chosen);
+    lastArtist = detectArtist(queue[chosen]);
+  }
+  return result;
+}
+
+function playList(list, index, forceShuffle = null) {
+  if (forceShuffle !== null && shuffle !== forceShuffle) {
+    shuffle = forceShuffle;
+    save('shuffle', shuffle);
+    showModes();
+  }
   queue = list.slice();
-  order = queue.map((_, i) => i);
-  if (shuffle) order = [index, ...mix(order.filter(i => i !== index))];
-  pos = shuffle ? 0 : index;
+  if (shuffle || diffArtist) {
+    order = buildOrder(index, shuffle);
+    pos = 0;
+  } else {
+    order = queue.map((_, i) => i);
+    pos = index;
+  }
   failures = 0;
   start();
 }
@@ -387,9 +450,34 @@ function toggle() { if (current()) audio.paused ? resume() : audio.pause(); }
 function next(auto) {
   if (!current()) return;
   if (auto && repeat === 'one') { audio.currentTime = 0; resume(); return; }
-  if (pos < order.length - 1) pos++;
-  else if (repeat === 'all' || !auto) pos = 0;
-  else return;
+  if (pos < order.length - 1) {
+    /* Se diffArtist è attivo e il prossimo brano ha lo stesso cantante (es. aggiunto in coda),
+       cerca più avanti nella coda un brano di un artista diverso */
+    if (diffArtist) {
+      const curArtist = detectArtist(current());
+      if (curArtist && detectArtist(queue[order[pos + 1]]) === curArtist) {
+        const swapRel = order.slice(pos + 2).findIndex(idx => detectArtist(queue[idx]) !== curArtist);
+        if (swapRel !== -1) {
+          const swapPos = pos + 2 + swapRel;
+          [order[pos + 1], order[swapPos]] = [order[swapPos], order[pos + 1]];
+        }
+      }
+    }
+    pos++;
+  } else if (repeat === 'all' || !auto) {
+    if (shuffle || diffArtist) {
+      const curIdx = order[pos];
+      const curArtist = detectArtist(current());
+      const candidates = queue.map((_, i) => i).filter(i => i !== curIdx);
+      const diffCandidates = diffArtist && curArtist
+        ? candidates.filter(i => detectArtist(queue[i]) !== curArtist)
+        : candidates;
+      const pool = diffCandidates.length ? diffCandidates : (candidates.length ? candidates : [curIdx]);
+      const nextStart = shuffle ? pool[Math.floor(Math.random() * pool.length)] : pool[0];
+      order = buildOrder(nextStart, shuffle);
+    }
+    pos = 0;
+  } else return;
   start();
 }
 function previous() {
@@ -410,11 +498,43 @@ function toggleShuffle() {
   save('shuffle', shuffle);
   if (current()) {
     const here = order[pos];
-    if (shuffle) { order = [here, ...mix(order.filter(i => i !== here))]; pos = 0; }
+    if (shuffle || diffArtist) { order = buildOrder(here, shuffle); pos = 0; }
     else { order = queue.map((_, i) => i); pos = here; }
   }
   showModes();
   showQueue();
+  if (tab === 'library' && openList === 'files') render();
+}
+function toggleDiffArtist() {
+  diffArtist = !diffArtist;
+  save('diffArtist', diffArtist);
+  if (current()) {
+    const here = order[pos];
+    if (shuffle || diffArtist) {
+      const donePart = order.slice(0, pos);
+      const remaining = order.slice(pos + 1);
+      const orderedRest = [here];
+      let pool = shuffle ? mix(remaining.slice()) : remaining.slice();
+      let lastArtist = detectArtist(queue[here]);
+      while (pool.length) {
+        let pickAt = diffArtist ? pool.findIndex(i => {
+          const a = detectArtist(queue[i]);
+          return !lastArtist || !a || a !== lastArtist;
+        }) : 0;
+        if (pickAt === -1) pickAt = 0;
+        const chosen = pool.splice(pickAt, 1)[0];
+        orderedRest.push(chosen);
+        lastArtist = detectArtist(queue[chosen]);
+      }
+      order = [...donePart, ...orderedRest];
+    } else {
+      order = queue.map((_, i) => i);
+      pos = here;
+    }
+  }
+  showQueue();
+  toast(diffArtist ? 'Cambia artista attivo' : 'Cambia artista disattivato');
+  if (tab === 'library' && openList === 'files') render();
 }
 
 audio.addEventListener('ended', () => next(true));
@@ -657,6 +777,24 @@ function listScreen(view) {
       onchange: () => importFiles([...input.files]) });
     picker = el('span', {}, input, el('button', { className: 'btn', textContent: '+ Aggiungi file', onclick: () => input.click() }));
   }
+
+  /* Impostazione "Cambia artista" visibile in "I miei MP3" */
+  let mp3Settings = null;
+  if (openList === 'files') {
+    const sw = el('button', {
+      className: 'switch' + (diffArtist ? ' on' : ''),
+      role: 'switch',
+      ariaLabel: 'Cambia artista automaticamente',
+      onclick: toggleDiffArtist
+    });
+    sw.setAttribute('aria-checked', diffArtist);
+    mp3Settings = el('div', { className: 'setting-card' },
+      el('div', { className: 'txt' },
+        el('b', { textContent: 'Cambia artista ad ogni brano' }),
+        el('span', { textContent: 'Rileva il cantante in ascolto e passa a un artista diverso' })),
+      sw);
+  }
+
   const removeFile = openList === 'files' && (t => ['Elimina da Onda', () => removeLocal(t)]);
   const removeFrom = playlist && (t => ['Togli da questa playlist', () => {
     playlist.tracks = playlist.tracks.filter(x => x.id !== t.id);
@@ -668,12 +806,18 @@ function listScreen(view) {
     picker,
     tracks.length ? el('button', { className: 'btn', textContent: 'Riproduci tutto',
       onclick: () => playList(tracks, shuffle ? Math.floor(Math.random() * tracks.length) : 0) }) : null,
+    (openList === 'files' && tracks.length) ? el('button', {
+      className: 'btn alt' + (shuffle ? ' on' : ''),
+      textContent: '⇄ Casuale',
+      onclick: () => playList(tracks, Math.floor(Math.random() * tracks.length), true)
+    }) : null,
     playlist ? el('button', { className: 'btn alt', textContent: 'Elimina', onclick: () => {
       if (!confirm('Eliminare la playlist "' + playlist.name + '"?')) return;
       playlists = playlists.filter(p => p !== playlist);
       save('playlists', playlists);
       back();
     } }) : null),
+    mp3Settings,
     ...(tracks.length ? trackRows(tracks, removeFrom || removeFile) : [el('p', { className: 'msg', textContent: openList === 'files' ? 'Ancora vuota. Tocca «+ Aggiungi file» e scegli i tuoi MP3.' : 'Ancora vuota. Aggiungi brani con il pulsante ⋯' })]));
 }
 function render() {
