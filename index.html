@@ -561,16 +561,20 @@ audio.addEventListener('seeked', updatePosition);
 const duration = () => Number.isFinite(audio.duration) ? audio.duration : (current()?.duration || 0);
 const clock = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
 
-/* Comandi dalla schermata di blocco e dalle cuffie */
-if ('mediaSession' in navigator) {
+/* Comandi di schermata di blocco, CarPlay e cuffie.
+   Vanno registrati quando la musica sta già suonando, altrimenti iPhone mostra i salti di 10 secondi. */
+function setControls() {
+  if (!('mediaSession' in navigator)) return;
   const actions = {
     play: resume, pause: () => audio.pause(), previoustrack: previous, nexttrack: () => next(false),
-    seekto: e => { audio.currentTime = e.seekTime; }
+    seekto: e => { audio.currentTime = e.seekTime; },
+    seekbackward: null, seekforward: null
   };
   for (const [name, fn] of Object.entries(actions)) {
     try { navigator.mediaSession.setActionHandler(name, fn); } catch {}
   }
 }
+audio.addEventListener('playing', setControls);
 function updatePosition() {
   const d = duration();
   if (!d || !navigator.mediaSession?.setPositionState) return;
