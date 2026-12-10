@@ -38,6 +38,8 @@ h2{font-size:19px;padding:22px 0 8px}
 .icon.on{color:var(--accent)}
 .icon.on.heart svg{fill:currentColor}
 .msg{color:var(--muted);padding:24px 0;text-align:center}
+.note{color:var(--muted);font-size:14px;padding:2px 0 8px}
+.note.warn{background:var(--card);border-radius:12px;padding:12px 14px;color:var(--text)}
 .btn{background:var(--accent);color:#1b0f0b;font-weight:600;border-radius:99px;padding:10px 18px}
 .btn.alt{background:var(--card);color:var(--text)}
 .actions{display:flex;flex-wrap:wrap;gap:8px;padding:4px 0 10px}
@@ -271,6 +273,51 @@ async function importFiles(files) {
   if (added) toast(added === 1 ? '1 brano aggiunto' : added + ' brani aggiunti');
   navigator.storage?.persist?.();
   render();
+}
+/* ---------- Backup e sincronizzazione tra dispositivi ----------
+   Preferiti, playlist e cronologia viaggiano in un piccolo file .json (AirDrop, iCloud Drive, Messaggi...).
+   Gli id dei brani locali ("local:nome:dimensione") sono uguali su ogni dispositivo:
+   dopo aver importato gli stessi MP3, le playlist funzionano ovunque. */
+async function exportBackup() {
+  const data = { app: 'onda', version: 1, saved: new Date().toISOString(), likes, playlists, recent };
+  const file = new File([JSON.stringify(data)], 'onda-backup.json', { type: 'application/json' });
+  if (navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: 'Backup Onda' }); return; }
+    catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const a = el('a', { href: URL.createObjectURL(file), download: file.name });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  toast('Backup salvato');
+}
+async function importBackup(file) {
+  try {
+    const d = JSON.parse(await file.text());
+    if (d.app !== 'onda') throw new Error('formato');
+    const list = v => Array.isArray(v) ? v.filter(t => t && typeof t.id === 'string') : [];
+    const union = (a, b) => [...a, ...b.filter(x => !a.some(y => y.id === x.id))];
+    likes = union(likes, list(d.likes));
+    for (const p of Array.isArray(d.playlists) ? d.playlists : []) {
+      if (!p || typeof p.id !== 'string' || typeof p.name !== 'string') continue;
+      const mine = playlists.find(q => q.id === p.id);
+      if (mine) mine.tracks = union(mine.tracks, list(p.tracks));
+      else playlists.push({ id: p.id, name: p.name, tracks: list(p.tracks) });
+    }
+    recent = union(recent, list(d.recent)).slice(0, 30);
+    save('likes', likes); save('playlists', playlists); save('recent', recent);
+    toast('Backup unito alla libreria');
+    render();
+  } catch { toast('Questo non è un backup di Onda'); }
+}
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const installed = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+async function storageLine(node) {
+  try {
+    const [est, kept] = await Promise.all([navigator.storage.estimate(), navigator.storage.persisted?.()]);
+    const mb = Math.round((est.usage || 0) / 1048576);
+    node.textContent = 'Su questo dispositivo: ' + locals.size + ' MP3, ' + mb + ' MB usati' +
+      (kept ? ' · protetti dalla cancellazione automatica' : '');
+  } catch { node.remove(); }
 }
 async function removeLocal(t) {
   if (!confirm('Eliminare "' + t.title + '" da Onda?')) return;
@@ -568,7 +615,20 @@ const screens = {
       item('Ascoltati di recente', recent.length, 'recent'),
       el('h2', { textContent: 'Le tue playlist' }),
       ...playlists.map(p => item(p.name, p.tracks.length, p.id)),
-      el('div', { className: 'actions' }, el('button', { className: 'btn', textContent: 'Nuova playlist', onclick: () => newPlaylist() })));
+      el('div', { className: 'actions' }, el('button', { className: 'btn', textContent: 'Nuova playlist', onclick: () => newPlaylist() })),
+      el('h2', { textContent: 'Sincronizza tra dispositivi' }));
+    const info = el('p', { className: 'note' });
+    const restore = el('input', { type: 'file', accept: '.json,application/json', hidden: true,
+      onchange: () => { if (restore.files[0]) importBackup(restore.files[0]); restore.value = ''; } });
+    view.append(
+      el('p', { className: 'note', textContent: 'I brani MP3 restano sul dispositivo dove li importi: per averli anche su un altro, aggiungili da lì (per esempio da iCloud Drive). Preferiti e playlist, invece, si trasferiscono con un backup.' }),
+      el('div', { className: 'actions' },
+        el('button', { className: 'btn alt', textContent: 'Salva backup', onclick: exportBackup }),
+        el('button', { className: 'btn alt', textContent: 'Ripristina backup', onclick: () => restore.click() }), restore),
+      info);
+    if (isIOS && !installed) view.append(el('p', { className: 'note warn',
+      textContent: 'Su iPhone: tocca Condividi › «Aggiungi alla schermata Home». Altrimenti Safari può cancellare i brani se non apri Onda per qualche giorno.' }));
+    storageLine(info);
   }
 };
 function listScreen(view) {
